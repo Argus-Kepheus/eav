@@ -160,20 +160,29 @@
     }
   }
 
-  function revealEntity(id, focus) {
+  function navigationTarget(id) {
     const target = document.getElementById(id);
-    if (!target || (!target.hasAttribute("data-occupation-target") && !target.hasAttribute("data-section-target"))) return;
+    return target && (target.hasAttribute("data-occupation-target") || target.hasAttribute("data-section-target")) ? target : null;
+  }
+
+  function revealEntity(target) {
     let parent = target.parentElement;
     while (parent) {
       if (parent.tagName === "DETAILS") parent.open = true;
       parent = parent.parentElement;
     }
     const position = () => {
-      if (focus) {
+      if (window.history.state?.eavSearch) return;
+      if (target.hasAttribute("data-occupation-target")) {
+        const group = target.closest(".occupation-group")?.querySelector("summary")?.firstChild?.textContent.trim();
+        const contest = document.querySelector("h1")?.textContent.trim();
+        target.setAttribute("aria-label", [target.title, group, contest].filter(Boolean).join(" · "));
+      }
+      if (!target.hasAttribute("tabindex")) {
         target.setAttribute("tabindex", "-1");
-        target.focus({ preventScroll: true });
         target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
       }
+      target.focus({ preventScroll: true });
       const name = target.querySelector?.(".occupation-name") ?? target;
       name.scrollIntoView({ block: "center", inline: "start", behavior: "auto" });
       // At large reading sizes the stacked titles can extend below the centre
@@ -200,23 +209,27 @@
     if (!anchor || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const href = anchor.getAttribute("href");
     if (!href?.startsWith("#entity-")) return;
+    const target = navigationTarget(href.slice(1));
+    if (!target) return;
     event.preventDefault();
     const index = anchor.closest?.(".page-navigation");
     if (index) index.open = false;
-    window.history.replaceState(null, "", href);
-    revealEntity(href.slice(1), true);
+    if (window.location.hash !== href || window.history.state?.eavSearch) window.history.pushState(null, "", href);
+    revealEntity(target);
   }
 
   function initEntityNavigation() {
     const indexes = [...document.querySelectorAll(".page-navigation")];
     if (!indexes.length && !document.querySelector("[data-occupation-target], [data-section-target]")) return;
-    for (const index of indexes) index.addEventListener("click", followEntityLink);
+    document.addEventListener("click", followEntityLink);
     const fromHash = () => {
       let id;
       try { id = decodeURIComponent(window.location?.hash?.slice(1) ?? ""); } catch { return; }
-      if (id.startsWith("entity-")) revealEntity(id, false);
+      const target = id.startsWith("entity-") && navigationTarget(id);
+      if (target && !window.history.state?.eavSearch) revealEntity(target);
     };
     window.addEventListener("hashchange", fromHash);
+    window.addEventListener("popstate", fromHash);
     // Native fragment/history restoration can happen after deferred scripts run.
     window.addEventListener("pageshow", fromHash);
     fromHash();
@@ -237,6 +250,17 @@
         row, text: normalize([row.querySelector("a").textContent, row.querySelector(".search-context").textContent, row.querySelector(".search-locations")?.textContent ?? "", row.dataset.searchAliases ?? ""].join(" ")),
         recorded: row.dataset.recorded === "true", contest: row.dataset.contest,
       }));
+      // A return belongs to the history entry that launched this result. A new
+      // visit to the same URL must start with a fresh search.
+      const rememberResult = event => {
+        if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const anchor = event.target.closest("a");
+        if (!anchor || anchor.target === "_blank") return;
+        const eavSearch = { query: input.value, group: filter?.value, href: anchor.getAttribute("href"),
+          pageTop: window.scrollY, listTop: results.scrollTop };
+        try { window.history.replaceState({ ...window.history.state, eavSearch }, ""); }
+        catch { /* The link still works when browser history is unavailable. */ }
+      };
       const update = () => {
         const tokens = normalize(input.value.trim()).split(/\s+/).filter(Boolean);
         const group = filter?.value ?? "all";
@@ -251,30 +275,45 @@
         results.replaceChildren(...matches);
         results.hidden = !matches.length;
         if (clear) clear.hidden = !active;
-        status.textContent = !active ? global ? "Digite parte do nome ou escolha um concurso para iniciar a busca." : "Digite parte do nome ou escolha um grupo de registros para localizar o cargo."
+        status.textContent = !active ? global ? "Digite parte do nome ou escolha um concurso para iniciar a busca." : filter ? "Digite parte do nome ou escolha um grupo de registros para localizar o cargo." : "Digite parte do nome para localizar um cargo no edital."
           : matches.length ? `${matches.length} ${global ? matches.length === 1 ? "resultado encontrado" : "resultados encontrados" : matches.length === 1 ? "cargo/especialidade encontrado" : "cargos/especialidades encontrados"}. Selecione para ${global ? "abrir o acompanhamento" : "abrir o grupo correspondente"}.`
           : `${global ? "Nenhum resultado encontrado" : "Nenhum cargo ou especialidade encontrado"}${group === "all" ? ". Tente parte do nome, sem restringir os termos." : " no filtro selecionado. Limpe a busca e os filtros para tentar novamente."}`;
       };
-      input.addEventListener("input", update);
-      filter?.addEventListener("change", update);
+      const edit = () => {
+        if (window.history.state?.eavSearch) {
+          const { eavSearch, ...rest } = window.history.state;
+          window.history.replaceState(rest, "");
+        }
+        update();
+      };
+      input.addEventListener("input", edit);
+      filter?.addEventListener("change", edit);
       clear?.addEventListener("click", () => {
         input.value = "";
         if (filter) filter.value = "all";
-        update();
+        edit();
         input.focus();
       });
-      results.addEventListener("click", followEntityLink);
+      results.addEventListener("click", rememberResult);
       search.hidden = false;
-      if (!global) {
-        for (const navigationItem of document.querySelectorAll(".page-navigation [data-search-navigation]")) {
-          navigationItem.hidden = false;
-        }
-      }
-      update();
-      window.addEventListener("pageshow", () => {
-        if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(update);
-        else update();
-      });
+      const restore = () => {
+        const saved = window.history.state?.eavSearch;
+        if (!saved) return update();
+        input.value = saved.query;
+        if (filter) filter.value = saved.group ?? "all";
+        update();
+        const anchor = [...results.querySelectorAll("a")].find(link => link.getAttribute("href") === saved.href);
+        const position = () => {
+          if (window.history.state?.eavSearch?.href !== saved.href) return;
+          (anchor ?? input).focus({ preventScroll: true });
+          results.scrollTop = saved.listTop;
+          window.scrollTo({ top: saved.pageTop, behavior: "instant" });
+        };
+        window.requestAnimationFrame(position);
+      };
+      restore();
+      window.addEventListener("pageshow", restore);
+      window.addEventListener("popstate", restore);
     }
   }
 
