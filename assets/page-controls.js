@@ -275,7 +275,7 @@
         results.replaceChildren(...matches);
         results.hidden = !matches.length;
         if (clear) clear.hidden = !active;
-        status.textContent = !active ? global ? "Digite parte do nome ou escolha um concurso para iniciar a busca." : filter ? "Digite parte do nome ou escolha um grupo de registros para localizar o cargo." : "Digite parte do nome para localizar um cargo no edital."
+        status.textContent = !active ? global ? "" : filter ? "Digite parte do nome ou escolha um grupo de registros para localizar o cargo." : "Digite parte do nome para localizar um cargo no edital."
           : matches.length ? `${matches.length} ${global ? matches.length === 1 ? "resultado encontrado" : "resultados encontrados" : matches.length === 1 ? "cargo/especialidade encontrado" : "cargos/especialidades encontrados"}. Selecione para ${global ? "abrir o acompanhamento" : "abrir o grupo correspondente"}.`
           : `${global ? "Nenhum resultado encontrado" : "Nenhum cargo ou especialidade encontrado"}${group === "all" ? ". Tente parte do nome, sem restringir os termos." : " no filtro selecionado. Limpe a busca e os filtros para tentar novamente."}`;
       };
